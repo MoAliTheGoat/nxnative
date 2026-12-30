@@ -724,8 +724,30 @@ static tex_t *bound_tex(GLenum target) { tex_bind_t *s = unit_slot(S.unit, targe
 
 // ---------- The window surface ----------
 #define NWIN 3
+#if TARGET_OS_IOS
+#include <game_profile.h>
+double front_ios_wide_aspect(void);
+void front_ios_disable_wide(void);
+#endif
 enum { WIN_COLOR_BITS = 8, WIN_DEPTH_BITS = 24, WIN_STENCIL_BITS = 8 };
 static struct { int made; uint32_t w, h; __strong id<MTLTexture> col[NWIN], srgb_rt[NWIN], ds; uint64_t serial[NWIN], ticket[NWIN]; int cur; } g_win;
+static id<MTLTexture> wide_frame[NWIN];
+static unsigned side_width;
+static int background_ready;
+static int last_background = -1;
+
+// Keep the game's window and coordinates intact. Only the image passed to the
+// screen is wider, with the original background behind the extra columns.
+static unsigned backdrop_width(unsigned w, unsigned h) {
+#if TARGET_OS_IOS
+    if (DM_GAME_PROGRAM_ID != UINT64_C(0x0100CD801CE5E000) || !w || !h) return 0;
+    double aspect = front_ios_wide_aspect();
+    if (aspect <= (double)w / h || aspect > 2.5) return 0;
+    return (unsigned)round((h * aspect - w) / 2);
+#else
+    return 0;
+#endif
+}
 static void win_make(uint32_t w, uint32_t h) {
     @autoreleasepool {
         pass_end();
@@ -733,10 +755,29 @@ static void win_make(uint32_t w, uint32_t h) {
         for (int i = 0; i < NWIN; i++) if (g_win.serial[i]) mtl_ext_tex_release(g_win.serial[i]);   // the surface it replaces (another size): let go once its presents complete
         MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
         td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; td.storageMode = MTLStorageModePrivate;
+        side_width = backdrop_width(w, h);
+        background_ready = 0;
+        last_background = -1;
+        if (side_width) {
+            td.width = w + 2 * side_width;
+            for (int i = 0; i < NWIN; i++) {
+                wide_frame[i] = [g_dev newTextureWithDescriptor:td];
+                if (!wide_frame[i]) {
+                    side_width = 0;
+#if TARGET_OS_IOS
+                    front_ios_disable_wide();
+#endif
+                    break;
+                }
+            }
+            td.width = w;
+        }
         for (int i = 0; i < NWIN; i++) {
             g_win.srgb_rt[i] = nil;
             g_win.col[i] = [g_dev newTextureWithDescriptor:td];
-            g_win.serial[i] = mtl_ext_tex((__bridge void *)g_win.col[i]); g_win.ticket[i] = 0;
+            if (!side_width) wide_frame[i] = nil;
+            id<MTLTexture> screen = wide_frame[i] ?: g_win.col[i];
+            g_win.serial[i] = mtl_ext_tex((__bridge void *)screen); g_win.ticket[i] = 0;
         }
         td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8 width:w height:h mipmapped:NO];
         td.usage = MTLTextureUsageRenderTarget; td.storageMode = MTLStorageModePrivate;
@@ -1823,6 +1864,55 @@ static void draw_span(void) {
 }
 // Everything a draw needs; 0 = skip it
 static id<MTLTexture> fb_color(GLuint fb, int draw, int *level, int *slice);
+static void copy_backdrop(id<MTLTexture> source, int backdrop) {
+    if (!side_width || !source || source.width != g_win.w || source.height != g_win.h) return;
+    if (source.pixelFormat != MTLPixelFormatRGBA8Unorm && source.pixelFormat != MTLPixelFormatRGBA8Unorm_sRGB) return;
+    pass_end();
+    id<MTLTexture> screen = wide_frame[g_win.cur];
+    const unsigned w = g_win.w, h = g_win.h, side = side_width;
+    if (!backdrop && !background_ready && last_background < 0) {
+        // The game can present a loading frame before its first background.
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = screen;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+        [[cb_get() renderCommandEncoderWithDescriptor:pass] endEncoding];
+    }
+    id<MTLBlitCommandEncoder> blit = [cb_get() blitCommandEncoder];
+    if (!blit) return;
+    if (backdrop || (!background_ready && last_background >= 0 && last_background != g_win.cur)) {
+        id<MTLTexture> scenery = backdrop ? source : wide_frame[last_background];
+        for (int i = 0; i < 2; i++) {
+            unsigned x = i ? (backdrop ? w - side : w + side) : 0;
+            [blit copyFromTexture:scenery sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(x, 0, 0)
+                  sourceSize:MTLSizeMake(side, h, 1) toTexture:screen destinationSlice:0 destinationLevel:0
+                  destinationOrigin:MTLOriginMake(i ? w + side : 0, 0, 0)];
+        }
+    }
+    if (backdrop) {
+        background_ready = 1;
+        last_background = g_win.cur;
+    } else {
+        [blit copyFromTexture:source sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+              sourceSize:MTLSizeMake(w, h, 1) toTexture:screen destinationSlice:0 destinationLevel:0
+              destinationOrigin:MTLOriginMake(side, 0, 0)];
+        background_ready = 0;
+    }
+    [blit endEncoding];
+}
+
+static void finish_background_draw(void) {
+    if (!side_width || !S.fb || background_ready) return;
+    prog_t *p = prog_of(S.prog);
+    if (!p || !p->si[1]) return;
+    // Balatro's two background effects (title and table), before its cards.
+    const char *key = p->si[1]->key;
+    if (strcmp(key, "0e85b14e40ab14af") && strcmp(key, "955ac2558c587086")) return;
+    int level, slice;
+    id<MTLTexture> source = fb_color(S.fb, 0, &level, &slice);
+    if (!level && !slice) copy_backdrop(source, 1);
+}
 static int draw_setup(void) {
     prog_t *p = S.prog ? prog_of(S.prog) : g_ctx_fixed ? ff_prog() : NULL;   // no program current: OpenGL 1.x's fixed pipeline (Fixed function), where the context has it
     if (!p || !p->linked) { g_sk_prog++; RED1("draw with no usable program (%u)", S.prog); return 0; }
@@ -1960,6 +2050,7 @@ static void draw_elements_span(GLenum mode, GLsizei count, int isz, const uint8_
             eb->use = g_serial;
             [g_enc drawIndexedPrimitives:pt indexCount:count indexType:isz == 4 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16 indexBuffer:eb->mb indexBufferOffset:io
                            instanceCount:inst baseVertex:base baseInstance:0];
+            finish_background_draw();
             return;
         }
         // client indices, 8-bit indices, an unaligned offset or a converted mode: 32-bit indices in transient memory
@@ -1968,7 +2059,10 @@ static void draw_elements_span(GLenum mode, GLsizei count, int isz, const uint8_
         for (GLsizei i = 0; i < count; i++) tmp[i] = idx_read(src, isz, i);
         uint32_t n = count;
         if (conv) { n = idx_convert(conv, tmp, count, 0, (uint32_t *)((uint8_t *)b.contents + off)); free(tmp); }
-        if (n) [g_enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt32 indexBuffer:b indexBufferOffset:off instanceCount:inst baseVertex:base baseInstance:0];
+        if (n) {
+            [g_enc drawIndexedPrimitives:pt indexCount:n indexType:MTLIndexTypeUInt32 indexBuffer:b indexBufferOffset:off instanceCount:inst baseVertex:base baseInstance:0];
+            finish_background_draw();
+        }
     }
 }
 static void draw_elements(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint base, GLsizei inst) {
@@ -5521,6 +5615,10 @@ EGL(eglSwapBuffers, EGLBoolean, EGLDisplay d, EGLSurface s) {
     @autoreleasepool {
         if (!g_win.made) { int w, h; dm_vi_layer_size(&w, &h); win_make(w > 0 ? w : 1280, h > 0 ? h : 720); }
         if (g_pend_clear.bits) clears_flush();
+        if (side_width) {
+            copy_backdrop(g_win.col[g_win.cur], 0);
+            mtl_present_layer(g_win.w + 2 * side_width, g_win.h);
+        }
         uint64_t v = cb_commit();
         int vs = S.swap_interval < 1 ? 1 : S.swap_interval > 4 ? 4 : S.swap_interval;
         int k = g_win.cur;

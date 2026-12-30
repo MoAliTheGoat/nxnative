@@ -366,9 +366,10 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
         else _menuMode = DmMenuModeDim;
         _menu.hidden = _menuMode == DmMenuModeOff;   // read once per start: the gear is the only way into the in-game menu, so that menu does not offer this switch
         [self showMenu];
-        NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+        NSNumber *saved = _ignoreSaved ? nil : [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
         int l = saved ? (int)saved.integerValue : DM_GAME_PAD_LAYOUT;
         _tap = l == 2 && dm_opmode() == 0;   // Tap only in handheld mode (env.txt's DM_OPMODE may have changed it)
+        LOG("front end: tap=%d, menu=%d", _tap, !_menu.hidden);
         [self applyOpacity];
         [self applyLayout];
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;

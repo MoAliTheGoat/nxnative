@@ -20,6 +20,25 @@ The local prototype was tested on an iPhone 12 mini (A14, iOS 26.7.3) with the 1
 | Node area cut and 4 MB / 32 MB / 1 GB → 2 MB region alignment (SDK 20's) | `dm/tools/sdk_patches.py` SDK-wide rules, `sdk` build `f118ae1c…` | Absolum's `sdk` build; the SDK-wide rules give its cuts |
 | No NVN shader tables | `game.tsv` `shader_note` | no NVN shaders: `gl_shaders.py` writes the GL library and its table, not the profile |
 
+### Using this fork on an iPhone 12 mini
+
+Follow the [iOS packing instructions](../../../README.md#how-to-play) with your own Balatro base game and 1.1.3 update. Use a standard build from this fork. The startup exception is automatic. To keep the standard 16:9 layout, no extra settings are needed.
+
+For the optional edge-to-edge background and touch-only layout, add the following lines to the app's `Documents/env.txt` with Files, then quit and reopen the game. The extended background uses the game's own background draw before the cards and text. A thin seam can remain where the central CRT effect ends. The extra margins do not take taps. The settings below also hide the launcher, gear and frame counter. Remove the lines to restore the previous settings.
+
+```text
+DM_VIEWPORT_SAFE=1
+DM_BALATRO_WIDE=1
+DM_OPMODE=0
+DM_ROTATION=landscape
+DM_LAUNCHER=0
+DM_SAVED_CHOICES=0
+DM_MENU_BUTTON=off
+DM_SHOW_FPS=0
+DM_METAL_HUD=0
+DM_VIEWPORT_CUSTOM=0
+```
+
 ## Rendering (OpenGL)
 
 LÖVE's graphics module is its own OpenGL backend, so its choices follow what the context reports.

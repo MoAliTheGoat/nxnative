@@ -15,6 +15,7 @@
 #include <stdatomic.h>   // g_screen_hz: read on the main thread, used from the render thread (front_screen_max_fps)
 #include <unistd.h>
 #include "front.h"
+#include <game_profile.h>
 #include "audio_input.h"
 #include "ios_audio_session.h"
 #include "session_events.h"
@@ -127,6 +128,13 @@ static CGFloat picture_number(const char *value, CGFloat fallback) {
     return end != value && !*end && isfinite(n) ? n : fallback;
 }
 static CGFloat g_picture_aspect = DM_PICTURE_16_9;   // the presented picture's width / height (front_picture_shape); main thread
+static _Atomic double g_wide_aspect;
+double front_ios_wide_aspect(void) { return atomic_load(&g_wide_aspect); }
+static _Atomic bool g_wide_unavailable;
+void front_ios_disable_wide(void) {
+    atomic_store(&g_wide_unavailable, true);
+    dispatch_async(dispatch_get_main_queue(), ^{ [g_root.view setNeedsLayout]; });
+}
 static void launcher_done(void) { [g_root startGame]; }
 @implementation DmRootVC
 - (void)loadView { self.view = [DmRootView new]; }
@@ -270,13 +278,34 @@ static void launcher_done(void) { [g_root startGame]; }
     UIEdgeInsets gameInsets = dm_game_safe_insets(b, self.view.safeAreaInsets, duoPortrait);
     BOOL onTV = self.game.superview != self.view;   // the TV's view lays the picture out; the phone is all pad
     DmLayout layout = onTV ? dm_layout_pad_only(b) : dm_layout(b, gameInsets, self.partiallyOpen, division, g_picture_aspect);
-    if (!onTV && self.customPicture)
+    const char *safeViewport = getenv("DM_VIEWPORT_SAFE");
+    const char *wide = getenv("DM_BALATRO_WIDE");
+    BOOL wideEnabled = wide && atoi(wide) && !atomic_load(&g_wide_unavailable)
+        && DM_GAME_PROGRAM_ID == UINT64_C(0x0100CD801CE5E000);
+    if (!onTV && !layout.separated && safeViewport && atoi(safeViewport)) {
+        // Keep the 16:9 picture clear of either landscape cutout. The home
+        // indicator auto-hides; use the full height of the landscape display.
+        UIEdgeInsets sides = UIEdgeInsetsMake(0, gameInsets.left, 0, gameInsets.right);
+        CGFloat aspect = wideEnabled ? DM_PICTURE_16_9 : g_picture_aspect;
+        layout.game = dm_aspect_fit(UIEdgeInsetsInsetRect(b, sides), aspect);
+        layout.customPicture = YES;   // Ignore touches in the side margins.
+    } else if (!onTV && self.customPicture)
         layout = dm_layout_custom_picture(layout, b, self.pictureScale, self.pictureX, self.pictureY);
-    if (!onTV) self.game.frame = layout.game;
+    // The full drawable includes scenery. The touch surface stays on the
+    // original game rectangle, away from the sensor housing.
+    BOOL extend = !onTV && !layout.separated && layout.customPicture && safeViewport && atoi(safeViewport)
+        && wideEnabled && b.size.height > 0 && b.size.width > layout.game.size.width
+        && b.size.width <= 2.5 * b.size.height;
+    atomic_store(&g_wide_aspect, extend ? b.size.width / b.size.height : 0);
+    if (!onTV) self.game.frame = extend ? b : layout.game;
     layout.topSafeOnly = duoPortrait;
     NSString *line = [NSString stringWithFormat:@"%@, hinge %ld%s, divisions %@, picture %@, controls %@", onTV ? @"pad only (picture on the TV)" : layout.separated ? @"split" : layout.customPicture ? @"overlay, Custom" : @"overlay",
                       (long)self.hingeStatus, self.partiallyOpen ? " (half open)" : "", regionLog, NSStringFromCGRect(layout.game), NSStringFromCGRect(layout.controls)];
-    if (![line isEqualToString:self.layoutLog]) { self.layoutLog = line; LOG("front end: layout %s", line.UTF8String); }
+    if (![line isEqualToString:self.layoutLog]) {
+        self.layoutLog = line;
+        LOG("front end: layout %s, insets %s, canvas %s", line.UTF8String, NSStringFromUIEdgeInsets(gameInsets).UTF8String,
+            NSStringFromCGRect(self.game.frame).UTF8String);
+    }
     self.pad.frame = b;
     dm_gamepad_arrange(self.pad, layout);
     if (self.fps) {   // the top row's free stretch: right of DmGamepad.m's L3 key (102 + 17 of its units from the safe edge), level with − / + (22 units down); u is its unit

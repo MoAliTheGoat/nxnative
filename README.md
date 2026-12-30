@@ -150,7 +150,7 @@ The shaders are tested with Xcode 27.2's Metal compiler (minimum: Xcode 27.0 / M
 
 ```
 xcodebuild -downloadComponent MetalToolchain
-git clone https://github.com/seedds/nxnative.git && cd nxnative
+git clone https://github.com/MoAliTheGoat/nxnative.git && cd nxnative
 brew install xcodegen zstd glslang
 python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 ```
