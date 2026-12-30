@@ -6,6 +6,10 @@ On the Mac: the intro, the title, a new run by touch and the tutorial's first st
 
 ## What it needs
 
+**Experimental iPhone 12 mini support in this fork.** The stock iOS app stops at Play on the A14 because it checks for BC texture support before starting the game. Balatro 1.1.3 loads PNG art via OpenGL. The fork lets this title start without BC support and rejects unsupported BC uploads in GL. In a regular diagnostic-capable build, set `DM_REQUIRE_BC=1` in the app's `Documents/env.txt` to restore the stock check. Player builds ignore diagnostic switches. This exception is specific to Balatro. It does not convert BC textures or change the minimum iOS version.
+
+The local prototype was tested on an iPhone 12 mini (A14, iOS 26.7.3) with the 1.1.3 update. It displayed the title, started a run, dealt cards and responded to card selection. Audio output and saving were active. Other devices, other games and a complete run have not been verified. This is outside the upstream support policy.
+
 | Setting | Where | Why |
 |---|---|---|
 | `op_mode handheld` | [`game.tsv`](game.tsv) | the Switch build plays by touch there (SDL turns the touch screen into LÖVE touches and mouse presses: tap a card, drag it): on the iPhone the touches outside the gamepad controls, on the Mac the mouse. Docked it reads only the pads. Its window is then the 1280x720 handheld display |

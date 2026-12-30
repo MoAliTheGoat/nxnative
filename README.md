@@ -127,6 +127,7 @@ Community projects build on nxnative with tools to turn your games into apps for
 
 - **Mac:** Apple silicon, macOS 26.6 or later. Building games requires Xcode 27.0 or later (Xcode 27.2 recommended/tested).
 - **iPhone:** A17 Pro chip or later, with iOS 26 or later.
+  This fork also has an experimental [Balatro exception for the iPhone 12 mini](dm/games/0100CD801CE5E000/README.md#what-it-needs) on iOS 26. The general hardware requirements still apply to other titles.
 - **iPad:** M1 chip or later, with iPadOS 26 or later.
 
 The games' textures are BC-compressed, which older iPhones cannot read. Switch 2 builds are tested on the Mac; check each game's note for device-specific validation.

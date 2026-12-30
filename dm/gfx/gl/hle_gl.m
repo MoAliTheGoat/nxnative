@@ -1146,6 +1146,11 @@ static int tex_make(tex_t *t, int rt) {
         if (!lv) lv = 1;
     }
     const fmt_t *m = &g_fmt[t->fmt];
+    if (m->kind == K_BLOCK && t->fmt >= F_BC1_RGB && t->fmt <= F_BC6U && !g_dev.supportsBCTextureCompression) {
+        RED1("Cannot create %s on a GPU without BC texture support", m->name);
+        gl_error(GL_INVALID_OPERATION);
+        return 0;
+    }
     @autoreleasepool {
         MTLTextureDescriptor *td = [MTLTextureDescriptor new];
         td.textureType = faces == 6 ? MTLTextureTypeCube : vol ? MTLTextureType3D : arr ? MTLTextureType2DArray : MTLTextureType2D;

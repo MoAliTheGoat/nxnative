@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <TargetConditionals.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -446,6 +447,18 @@ int dm_game_is_loaded_from_file(void) {
     int ok = g_loaded_from_file;
     pthread_mutex_unlock(&g_prof_mu);
     return ok;
+}
+
+int dm_game_requires_bc_textures(void) {
+#if TARGET_OS_IOS
+    // Balatro's LÖVE renderer uploads PNG artwork through GL, not BC blocks.
+    // Keep the conservative check for every other title and unknown profile.
+    if (dm_game_is_loaded_from_file() && DM_GAME_PROGRAM_ID == UINT64_C(0x0100CD801CE5E000)) {
+        const char *strict = getenv("DM_REQUIRE_BC");
+        return strict && strcmp(strict, "0") != 0;
+    }
+#endif
+    return 1;
 }
 
 void dm_game_set_override(const dm_game_t *g) {

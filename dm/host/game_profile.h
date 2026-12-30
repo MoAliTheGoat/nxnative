@@ -71,6 +71,7 @@ int dm_game_program_count(void);
 int dm_game_load_file(const char *path);
 int dm_game_init(const char *mod_dir);
 int dm_game_is_loaded_from_file(void);
+int dm_game_requires_bc_textures(void);
 void dm_game_set_override(const dm_game_t *g);
 void dm_game_default_fill(dm_game_t *g);
 
@@ -126,6 +127,7 @@ __attribute__((weak)) int dm_game_program_count(void) { return 1; }
 __attribute__((weak)) int dm_game_load_file(const char *path) { (void)path; return 0; }
 __attribute__((weak)) int dm_game_init(const char *mod_dir) { (void)mod_dir; return 0; }
 __attribute__((weak)) int dm_game_is_loaded_from_file(void) { return 0; }
+__attribute__((weak)) int dm_game_requires_bc_textures(void) { return 1; }
 __attribute__((weak)) void dm_game_set_override(const dm_game_t *g) { (void)g; }
 #endif
 
